@@ -21,23 +21,22 @@ Organizations running mongodb-operator with production-grade SLA.
 
 ## Evaluators
 
-POC / 평가 / non-production 환경에서 사용하는 사용자.
+Users running the operator in POC, evaluation, or non-production environments.
 
-| 사용자 | 단계 | 비고 |
+| Organization / Project | Stage | Notes |
 |---|---|---|
-| _자가 등록 환영_ | — | PR 로 row 추가 |
+| _Self-registration welcome_ | — | Open a PR to add a row |
 
 ## How to add yourself
 
-PR 을 열어 위 표에 한 row 추가:
+Open a Pull Request adding a row to one of the tables above:
 
 ```markdown
-| **<조직 / 프로젝트>** ([profile](<URL>)) | <컴포넌트 + 토폴로지> | <사용 패턴> | <시작 버전> | <현재 버전> | <등재 일자 YYYY-MM-DD> |
+| **<Organization / Project>** ([profile](<URL>)) | <Components + Topology> | <Usage Pattern> | <Since Version> | <Current Version> | <YYYY-MM-DD> |
 ```
 
-비공개 또는 익명 등재를 원하시면 SECURITY.md 의 보안 채널로 알려주시면 maintainer 가 *organization-anonymized* row 로 등재합니다.
+If you prefer private or anonymous listing, reach out through the security channel in [SECURITY.md](security.md) and a maintainer will add an *organization-anonymized* entry.
 
-## CNCF Sandbox Reference
+## CNCF Reference
 
-본 ADOPTERS 목록은 CNCF graduation criteria 의 "≥1 public adopter" 요구사항을 충족하기 위한 공개 reference 로도 활용됩니다.
-
+This adopters list also serves as a public reference for projects tracking production adoption ("≥1 public adopter").

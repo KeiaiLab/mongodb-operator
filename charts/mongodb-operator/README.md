@@ -4,53 +4,63 @@
   <img src="https://raw.githubusercontent.com/KeiaiLab/mongodb-operator/main/docs/branding/symbol.png" alt="Keiailab MongoDB Operator symbol" width="96"/>
 </p>
 
-A Kubernetes Operator for deploying and managing MongoDB ReplicaSets and Sharded Clusters.
+A lightweight, **MIT-licensed** Kubernetes Operator for running **vanilla official `mongo` 8.0–9.0** images on Kubernetes — managing ReplicaSets, Sharded Clusters (with declarative shard scale-out, member-state readiness, and marker-based resync), self-managed `$search` / `$vectorSearch` (`mongot`, Public Preview), cert-manager TLS, and Prometheus monitoring.
 
-## Design assets
+> **Licensing note:** The operator itself is MIT-licensed and does not bundle or redistribute MongoDB. At runtime it pulls official `mongo` community images; you remain responsible for complying with MongoDB's [SSPL](https://www.mongodb.com/licensing/server-side-public-license) license terms.
 
-| Asset | URL | Usage |
+## Feature Maturity
+
+| Capability | State | Notes |
 |---|---|---|
-| Centered service symbol | https://raw.githubusercontent.com/KeiaiLab/mongodb-operator/main/docs/branding/symbol.png | Artifact Hub package icon and screenshot |
-| Keiailab base symbol | https://raw.githubusercontent.com/KeiaiLab/mongodb-operator/main/docs/branding/base-symbol.png | Source reference for the outer rotating-arrow mark |
-| Repository wordmark | https://raw.githubusercontent.com/KeiaiLab/mongodb-operator/main/docs/branding/logo.png | Project pages and docs cards |
-| Social cover | https://raw.githubusercontent.com/KeiaiLab/mongodb-operator/main/docs/branding/cover.png | Social cards and launch posts |
-| Branding guide | https://github.com/KeiaiLab/mongodb-operator/blob/main/docs/BRANDING.md | GitHub visual usage rules |
+| ReplicaSet lifecycle (`MongoDB`) | **Stable** (on by default) | StatefulSet, `rs.initiate()`, admin bootstrap, TLS, PDB, NetworkPolicy, Prometheus |
+| Sharded Cluster (`MongoDBSharded`) | **On by default** | Config servers, shard replica sets, `mongos`, declarative `sh.addShard()`, member-state readiness |
+| Self-managed `$search` / `$vectorSearch` (`MongoDBSearch`, `MongoDBSearchIndex`) | **Public Preview** (on by default, CR opt-in) | Runs `mongot` sidecar; no effect unless you create a `MongoDBSearch` CR |
+| Validating admission webhooks | **Opt-in** (`webhook.enabled=true`) | Single-step version upgrade & spec validation; requires cert-manager |
+| S3 / PVC Backup (`MongoDBBackup`) | **Experimental** (off by default) | `features.backup.enabled=false` — no automated test coverage yet |
+| `mongos` HPA | **Experimental** (off by default) | `features.autoscaling.enabled=false` |
 
-## Features
+> **Note:** ReplicaSet scale-down reduces StatefulSet replicas without automatically running `rs.remove()`; remove decommissioned members manually before/after scaling down.
 
-- **MongoDB ReplicaSet**: Deploy highly available 3+ member replica sets
-- **Sharded Cluster**: Deploy distributed clusters with config servers, shards, and mongos routers
-- **TLS Encryption**: Automatic TLS with cert-manager integration
-- **Authentication**: SCRAM-SHA-256 authentication with keyfile support
-- **Monitoring**: Prometheus metrics with ServiceMonitor support
-- **Backup/Restore**: Automated backups to S3 or PVC storage
-- **Auto-scaling**: HPA support for Mongos routers
+## How It Compares
+
+| Feature | **KeiaiLab `mongodb-operator`** | **MongoDB Community Operator** | **Percona Operator for MongoDB** |
+|---|---|---|---|
+| **Operator license** | MIT | Apache 2.0 | Apache 2.0 |
+| **Database image** | Vanilla official `mongo` (8.0–9.0) | Official `mongo` (SSPL) | Percona Server for MongoDB |
+| **ReplicaSet management** | Yes | Yes | Yes |
+| **Sharded Clusters + shard scale-out** | Yes (built-in) | No (Enterprise Operator only) | Yes |
+| **Self-managed `$search` / `$vectorSearch`** | **Yes (`mongot` sidecar, Preview)** | No | No |
+| **Backup & PITR maturity** | Experimental (off by default) | No (manual / Ops Manager) | **Production-mature (PBM)** |
+| **Best fit** | Vanilla `mongo` 8.0–9.0 + Sharding + `$search`/`$vectorSearch` | Simple ReplicaSets | Production Backup/PITR & Percona Server |
 
 ## Prerequisites
 
 - Kubernetes 1.26+
 - Helm 3.8+
-- kubectl configured to communicate with your cluster
+- `kubectl` configured to communicate with your cluster
 
 ### Optional Dependencies
 
-- [cert-manager](https://cert-manager.io/) for TLS certificate management
-- [Prometheus Operator](https://prometheus-operator.dev/) for metrics collection
-- S3-compatible storage for backups (e.g., AWS S3, MinIO, Ceph ObjectStore)
+- [cert-manager](https://cert-manager.io/) for TLS certificates and admission webhooks
+- [Prometheus Operator](https://prometheus-operator.dev/) (`kube-prometheus-stack`) for `ServiceMonitor` and `PrometheusRule`
 
 ## Installation
 
-### Add the Helm Repository
+### Option 1: OCI Registry (Recommended)
 
 ```bash
-helm repo add mongodb-operator https://keiailab.github.io/mongodb-operator
-helm repo update
+helm install mongodb-operator oci://ghcr.io/keiailab/charts/mongodb-operator \
+  --namespace mongodb-operator-system \
+  --create-namespace
 ```
 
-### Install the Chart
+### Option 2: Helm Repository
 
 ```bash
-helm install mongodb-operator mongodb-operator/mongodb-operator \
+helm repo add keiailab https://keiailab.github.io/charts
+helm repo update
+
+helm install mongodb-operator keiailab/mongodb-operator \
   --namespace mongodb-operator-system \
   --create-namespace
 ```
@@ -58,12 +68,15 @@ helm install mongodb-operator mongodb-operator/mongodb-operator \
 ### Install with Custom Values
 
 ```bash
-helm install mongodb-operator mongodb-operator/mongodb-operator \
+helm install mongodb-operator oci://ghcr.io/keiailab/charts/mongodb-operator \
   --namespace mongodb-operator-system \
   --create-namespace \
   --set replicaCount=1 \
-  --set metrics.serviceMonitor.enabled=true
+  --set monitoring.enabled=true \
+  --set monitoring.prometheusRule.enabled=true
 ```
+
+> If your cluster does **not** have Prometheus Operator CRDs (`ServiceMonitor`) installed, pass `--set metrics.serviceMonitor.enabled=false`.
 
 ## Configuration
 
@@ -74,8 +87,8 @@ See [values.yaml](./values.yaml) for the full list of configurable parameters.
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `replicaCount` | Number of operator replicas | `1` |
-| `image.repository` | Operator image repository | `keiailab/mongodb-operator` |
-| `image.tag` | Operator image tag | Chart appVersion |
+| `image.repository` | Operator image repository | `ghcr.io/keiailab/mongodb-operator` |
+| `image.tag` | Operator image tag | Chart `appVersion` |
 | `image.pullPolicy` | Image pull policy | `IfNotPresent` |
 
 ### RBAC Parameters
@@ -92,7 +105,7 @@ See [values.yaml](./values.yaml) for the full list of configurable parameters.
 |-----------|-------------|---------|
 | `metrics.enabled` | Enable metrics endpoint | `true` |
 | `metrics.secure` | Enable HTTPS for metrics | `true` |
-| `metrics.serviceMonitor.enabled` | Create ServiceMonitor | `false` |
+| `metrics.serviceMonitor.enabled` | Create ServiceMonitor | `true` |
 | `metrics.serviceMonitor.interval` | Scrape interval | `30s` |
 
 ### Resource Parameters
@@ -108,8 +121,16 @@ See [values.yaml](./values.yaml) for the full list of configurable parameters.
 
 ### Create a MongoDB ReplicaSet
 
+```bash
+kubectl create namespace database
+kubectl create secret generic mongodb-admin \
+  --from-literal=username=admin \
+  --from-literal=password=change-me \
+  -n database
+```
+
 ```yaml
-apiVersion: mongodb.keiailab.com/v1alpha1
+apiVersion: mongodb.keiailab.com/v1beta1
 kind: MongoDB
 metadata:
   name: my-mongodb
@@ -127,18 +148,12 @@ spec:
       name: mongodb-admin
   monitoring:
     enabled: true
-  tls:
-    enabled: true
-    certManager:
-      issuerRef:
-        name: letsencrypt
-        kind: ClusterIssuer
 ```
 
 ### Create a Sharded Cluster
 
 ```yaml
-apiVersion: mongodb.keiailab.com/v1alpha1
+apiVersion: mongodb.keiailab.com/v1beta1
 kind: MongoDBSharded
 metadata:
   name: my-sharded
@@ -151,58 +166,45 @@ spec:
     storage:
       size: 5Gi
   shards:
-    count: 3
+    count: 2
     membersPerShard: 3
     storage:
       size: 50Gi
   mongos:
     replicas: 2
-    service:
-      type: LoadBalancer
-    autoScaling:
-      enabled: true
-      minReplicas: 2
-      maxReplicas: 10
 ```
 
-### Create a Backup
+### Enable Self-Managed `$search` / `$vectorSearch` (Public Preview)
 
 ```yaml
-apiVersion: mongodb.keiailab.com/v1alpha1
-kind: MongoDBBackup
+apiVersion: mongodb.keiailab.com/v1beta1
+kind: MongoDBSearch
 metadata:
-  name: my-backup
+  name: my-search
   namespace: database
 spec:
-  clusterRef:
-    name: my-mongodb
+  source:
     kind: MongoDB
-  type: full
-  compression: true
-  compressionType: zstd
-  storage:
-    type: s3
-    s3:
-      bucket: mongodb-backups
-      endpoint: https://s3.amazonaws.com
-      credentialsRef:
-        name: s3-credentials
+    mongodbResourceRef:
+      name: my-mongodb
 ```
+
+See the [Search Guide](https://github.com/keiailab/mongodb-operator/blob/main/docs/advanced/search.md) for `MongoDBSearchIndex` examples and sharded cluster search details.
 
 ## Custom Resource Definitions
 
-The operator manages the following CRDs:
-
-| CRD | Short Name | Description |
-|-----|------------|-------------|
-| `MongoDB` | `mdb` | MongoDB ReplicaSet |
-| `MongoDBSharded` | `mdbsh` | MongoDB Sharded Cluster |
-| `MongoDBBackup` | `mdbbackup` | Backup configuration |
+| CRD | Short Name | Maturity | Description |
+|-----|------------|----------|-------------|
+| `MongoDB` | `mdb` | Stable | MongoDB ReplicaSet |
+| `MongoDBSharded` | `mdbsh` | Stable (soak-test before prod) | MongoDB Sharded Cluster |
+| `MongoDBSearch` | `mdbsearch` | Public Preview | Self-managed `mongot` search engine |
+| `MongoDBSearchIndex` | `mdbsearchidx` | Public Preview | Declarative `$search` / `$vectorSearch` index |
+| `MongoDBBackup` | `mdbbackup` | Experimental (off by default) | S3 / PVC backup configuration |
 
 ### List MongoDB Resources
 
 ```bash
-kubectl get mdb,mdbsh,mdbbackup -A
+kubectl get mdb,mdbsh,mdbsearch,mdbsearchidx -A
 ```
 
 ## Uninstallation
@@ -211,19 +213,26 @@ kubectl get mdb,mdbsh,mdbbackup -A
 helm uninstall mongodb-operator -n mongodb-operator-system
 ```
 
-**Note**: CRDs are not removed by default. To remove CRDs:
+**Note**: CRDs are retained on uninstall by default (`crds.keep: true`). To remove them:
 
 ```bash
-kubectl delete crd mongodbs.mongodb.keiailab.com
-kubectl delete crd mongodbshardeds.mongodb.keiailab.com
-kubectl delete crd mongodbbackups.mongodb.keiailab.com
+kubectl delete crd mongodbs.mongodb.keiailab.com \
+  mongodbshardeds.mongodb.keiailab.com \
+  mongodbsearches.mongodb.keiailab.com \
+  mongodbsearchindices.mongodb.keiailab.com \
+  mongodbbackups.mongodb.keiailab.com
 ```
 
 ## Upgrading
 
 ```bash
+# OCI
+helm upgrade mongodb-operator oci://ghcr.io/keiailab/charts/mongodb-operator \
+  --namespace mongodb-operator-system
+
+# Or Helm repo
 helm repo update
-helm upgrade mongodb-operator mongodb-operator/mongodb-operator \
+helm upgrade mongodb-operator keiailab/mongodb-operator \
   --namespace mongodb-operator-system
 ```
 
@@ -258,7 +267,7 @@ Contributions are welcome! Please read our [Contributing Guide](https://github.c
 ## Support
 
 - [GitHub Issues](https://github.com/keiailab/mongodb-operator/issues)
-- [Documentation](https://github.com/keiailab/mongodb-operator/blob/main/docs/)
+- [Documentation](https://github.com/keiailab/mongodb-operator/blob/main/docs/README.md)
 
 ## Secure metrics scraping with Prometheus
 

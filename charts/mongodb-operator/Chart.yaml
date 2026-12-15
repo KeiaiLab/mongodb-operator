@@ -1,8 +1,8 @@
 apiVersion: v2
 name: mongodb-operator
-description: A Kubernetes Operator for MongoDB — ReplicaSets, Sharded Clusters with auto scale-out, S3/PVC Backup, TLS, and LDAP. MIT licensed.
+description: Lightweight MIT Kubernetes Operator for vanilla MongoDB 8.0–9.0 — ReplicaSets, Sharded Clusters, self-managed $search/$vectorSearch (mongot), TLS, and Prometheus monitoring.
 type: application
-version: 1.16.18
+version: 1.16.19
 appVersion: "1.16.18"
 kubeVersion: ">=1.26.0-0"
 
@@ -11,17 +11,17 @@ keywords:
   - database
   - nosql
   - operator
+  - kubernetes-operator
+  - mongodb-operator
   - replicaset
   - sharded-cluster
-  - backup
-  - kubernetes
-  - external-secrets
-  - mongodb-operator
-  - kubernetes-operator
-  - mongodb-backup
-  - pitr
-  - ldap
+  - sharding
   - mongos
+  - mongot
+  - vector-search
+  - tls
+  - prometheus
+  - kubernetes
   - helm
 
 home: https://github.com/keiailab/mongodb-operator
@@ -44,24 +44,8 @@ annotations:
   artifacthub.io/signKey: |
     fingerprint: F1A6893583E632A757FF6767F3CC8C6AEC9CEB08
     url: https://raw.githubusercontent.com/KeiaiLab/mongodb-operator/main/charts/keiailab-helm-signing-public.asc
-  # operatorCapabilities — OperatorHub Phase V "Auto Pilot" 격상.
-  # Level I-IV (45/66) 완료에 추가로 v1.10.0에서 Level V 14건 (A 5건 + B 9건) 구현:
-  #   A1: HPA opt-in gate — 기존 reconcileMongosHPA 활성화 경로
-  #   A2: AutoScalingSpec webhook validation
-  #   A3: MissingIndex 자동 createIndex action (insights/auto_action.go)
-  #   A4: SlowQueryPattern 자동 query hint (insights/auto_action.go)
-  #   A5: Replication lag → unhealthy member detection (controller/auto_healing.go)
-  #   B1: Shard auto-scaling (chunk imbalance) — controller/auto_scaling.go
-  #   B2: Oplog window 기반 secondary 추가 — controller/auto_scaling.go
-  #   B3: Pod CrashLoopBackOff threshold → RemoveMember
-  #   B4: RS member unhealthy → reconfig
-  #   B5: PVC 사용률 threshold → expand
-  #   B6: Traffic spike detection — controller/auto_anomaly.go
-  #   B7: Auth failure spike detection — controller/auto_anomaly.go
-  #   B8/B9: Cross-cluster failover + global LB — federation_controller
-  # 단위 테스트 21건 추가 (auto_action_test.go + autopilot_test.go) 전부 PASS.
-  # CRD 확장: AutoPilotSpec (Enabled=false 기본, opt-in).
-  artifacthub.io/operatorCapabilities: Auto Pilot
+  # Aligned with the OLM ClusterServiceVersion (Seamless Upgrades) and tested production/preview capabilities.
+  artifacthub.io/operatorCapabilities: Seamless Upgrades
   artifacthub.io/links: |
     - name: Documentation
       url: https://github.com/keiailab/mongodb-operator/blob/main/README.md
@@ -69,31 +53,41 @@ annotations:
       url: https://github.com/keiailab/mongodb-operator
     - name: MongoDB Documentation
       url: https://www.mongodb.com/docs/
-    - name: Design Assets
-      url: https://github.com/KeiaiLab/mongodb-operator/blob/main/docs/BRANDING.md
+    - name: Search ($search/$vectorSearch) Guide
+      url: https://github.com/keiailab/mongodb-operator/blob/main/docs/advanced/search.md
+    - name: Changelog
+      url: https://github.com/keiailab/mongodb-operator/blob/main/CHANGELOG.md
   artifacthub.io/screenshots: |
-    - title: Keiailab MongoDB Operator centered service symbol
-      url: https://raw.githubusercontent.com/KeiaiLab/mongodb-operator/main/docs/branding/symbol.png
-    - title: Keiailab MongoDB Operator social cover
+    - title: Keiailab MongoDB Operator overview
       url: https://raw.githubusercontent.com/KeiaiLab/mongodb-operator/main/docs/branding/cover.png
   artifacthub.io/crds: |
     - kind: MongoDB
-      version: v1alpha1
+      version: v1beta1
       name: mongodbs.mongodb.keiailab.com
       displayName: MongoDB ReplicaSet
       description: Deploys and manages a MongoDB ReplicaSet cluster
     - kind: MongoDBSharded
-      version: v1alpha1
+      version: v1beta1
       name: mongodbshardeds.mongodb.keiailab.com
       displayName: MongoDB Sharded Cluster
       description: Deploys and manages a MongoDB Sharded cluster with config servers, shards, and mongos routers
+    - kind: MongoDBSearch
+      version: v1beta1
+      name: mongodbsearches.mongodb.keiailab.com
+      displayName: MongoDB Search (mongot)
+      description: Enables self-managed $search and $vectorSearch via mongot sidecars (public preview, opt-in)
+    - kind: MongoDBSearchIndex
+      version: v1beta1
+      name: mongodbsearchindices.mongodb.keiailab.com
+      displayName: MongoDB Search Index
+      description: Declaratively manages $search and $vectorSearch indexes (public preview, opt-in)
     - kind: MongoDBBackup
-      version: v1alpha1
+      version: v1beta1
       name: mongodbbackups.mongodb.keiailab.com
       displayName: MongoDB Backup
-      description: Creates and manages MongoDB backups to S3 or PVC storage
+      description: Creates MongoDB backups to S3 or PVC storage (experimental, gated off by default)
   artifacthub.io/crdsExamples: |
-    - apiVersion: mongodb.keiailab.com/v1alpha1
+    - apiVersion: mongodb.keiailab.com/v1beta1
       kind: MongoDB
       metadata:
         name: my-mongodb
@@ -111,7 +105,7 @@ annotations:
             name: mongodb-admin
         monitoring:
           enabled: true
-    - apiVersion: mongodb.keiailab.com/v1alpha1
+    - apiVersion: mongodb.keiailab.com/v1beta1
       kind: MongoDBSharded
       metadata:
         name: my-sharded
@@ -130,24 +124,16 @@ annotations:
             size: 20Gi
         mongos:
           replicas: 2
-    - apiVersion: mongodb.keiailab.com/v1alpha1
-      kind: MongoDBBackup
+    - apiVersion: mongodb.keiailab.com/v1beta1
+      kind: MongoDBSearch
       metadata:
-        name: my-backup
+        name: my-search
         namespace: database
       spec:
-        clusterRef:
-          name: my-mongodb
+        source:
           kind: MongoDB
-        type: full
-        compression: true
-        storage:
-          type: s3
-          s3:
-            bucket: mongodb-backups
-            endpoint: https://s3.amazonaws.com
-            credentialsRef:
-              name: s3-credentials
+          mongodbResourceRef:
+            name: my-mongodb
   artifacthub.io/containsSecurityUpdates: "false"
   artifacthub.io/images: |
     - name: mongodb-operator
@@ -160,8 +146,10 @@ annotations:
       whitelisted: true
   artifacthub.io/prerelease: "false"
   artifacthub.io/changes: |
-    - kind: added
-      description: "MongoDBSharded member exporter sidecars (monitoring.members: Enabled) read spec.monitoring.exporter.resources, one entry at a time. An unset entry keeps the built-in value (requests 50m/64Mi, limits 200m/256Mi), a limit of 0 removes that limit, and a value that is set wins over a built-in one. With the block unset the pod spec is unchanged and nothing rolls."
+    - kind: changed
+      description: "Aligned Artifact Hub metadata (Seamless Upgrades capability, v1beta1 CRDs including MongoDBSearch/MongoDBSearchIndex, accurate description/keywords) with the operator's tested feature set."
+    - kind: fixed
+      description: "Corrected Helm chart README installation commands (OCI and keiailab.github.io/charts), default image repository (ghcr.io/keiailab/mongodb-operator), and v1beta1 manifest examples."
   artifacthub.io/recommendations: |
     - url: https://artifacthub.io/packages/helm/prometheus-community/kube-prometheus-stack
     - url: https://artifacthub.io/packages/helm/cert-manager/cert-manager
