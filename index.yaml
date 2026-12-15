@@ -4,6 +4,164 @@ entries:
   - annotations:
       artifacthub.io/category: database
       artifacthub.io/changes: |
+        - kind: changed
+          description: "Aligned Artifact Hub metadata (Seamless Upgrades capability, v1beta1 CRDs including MongoDBSearch/MongoDBSearchIndex, accurate description/keywords) with the operator's tested feature set."
+        - kind: fixed
+          description: "Corrected Helm chart README installation commands (OCI and keiailab.github.io/charts), default image repository (ghcr.io/keiailab/mongodb-operator), and v1beta1 manifest examples."
+      artifacthub.io/containsSecurityUpdates: "false"
+      artifacthub.io/crds: |
+        - kind: MongoDB
+          version: v1beta1
+          name: mongodbs.mongodb.keiailab.com
+          displayName: MongoDB ReplicaSet
+          description: Deploys and manages a MongoDB ReplicaSet cluster
+        - kind: MongoDBSharded
+          version: v1beta1
+          name: mongodbshardeds.mongodb.keiailab.com
+          displayName: MongoDB Sharded Cluster
+          description: Deploys and manages a MongoDB Sharded cluster with config servers, shards, and mongos routers
+        - kind: MongoDBSearch
+          version: v1beta1
+          name: mongodbsearches.mongodb.keiailab.com
+          displayName: MongoDB Search (mongot)
+          description: Enables self-managed $search and $vectorSearch via mongot sidecars (public preview, opt-in)
+        - kind: MongoDBSearchIndex
+          version: v1beta1
+          name: mongodbsearchindices.mongodb.keiailab.com
+          displayName: MongoDB Search Index
+          description: Declaratively manages $search and $vectorSearch indexes (public preview, opt-in)
+        - kind: MongoDBBackup
+          version: v1beta1
+          name: mongodbbackups.mongodb.keiailab.com
+          displayName: MongoDB Backup
+          description: Creates MongoDB backups to S3 or PVC storage (experimental, gated off by default)
+      artifacthub.io/crdsExamples: |
+        - apiVersion: mongodb.keiailab.com/v1beta1
+          kind: MongoDB
+          metadata:
+            name: my-mongodb
+            namespace: database
+          spec:
+            members: 3
+            version:
+              version: "9.0.2"
+            storage:
+              storageClassName: standard
+              size: 10Gi
+            auth:
+              mechanism: SCRAM-SHA-256
+              adminCredentialsSecretRef:
+                name: mongodb-admin
+            monitoring:
+              enabled: true
+        - apiVersion: mongodb.keiailab.com/v1beta1
+          kind: MongoDBSharded
+          metadata:
+            name: my-sharded
+            namespace: database
+          spec:
+            version:
+              version: "9.0.2"
+            configServer:
+              members: 3
+              storage:
+                size: 5Gi
+            shards:
+              count: 2
+              membersPerShard: 3
+              storage:
+                size: 20Gi
+            mongos:
+              replicas: 2
+        - apiVersion: mongodb.keiailab.com/v1beta1
+          kind: MongoDBSearch
+          metadata:
+            name: my-search
+            namespace: database
+          spec:
+            source:
+              kind: MongoDB
+              mongodbResourceRef:
+                name: my-mongodb
+      artifacthub.io/images: |
+        - name: mongodb-operator
+          image: ghcr.io/keiailab/mongodb-operator:v1.16.18
+        - name: mongodb
+          image: mongo:9.0.2
+          whitelisted: true
+        - name: mongodb-exporter
+          image: percona/mongodb_exporter:0.53.0
+          whitelisted: true
+      artifacthub.io/license: MIT
+      artifacthub.io/links: |
+        - name: Documentation
+          url: https://github.com/keiailab/mongodb-operator/blob/main/README.md
+        - name: Source Code
+          url: https://github.com/keiailab/mongodb-operator
+        - name: MongoDB Documentation
+          url: https://www.mongodb.com/docs/
+        - name: Search ($search/$vectorSearch) Guide
+          url: https://github.com/keiailab/mongodb-operator/blob/main/docs/advanced/search.md
+        - name: Changelog
+          url: https://github.com/keiailab/mongodb-operator/blob/main/CHANGELOG.md
+      artifacthub.io/maturity: stable
+      artifacthub.io/operator: "true"
+      artifacthub.io/operatorCapabilities: Seamless Upgrades
+      artifacthub.io/prerelease: "false"
+      artifacthub.io/recommendations: |
+        - url: https://artifacthub.io/packages/helm/prometheus-community/kube-prometheus-stack
+        - url: https://artifacthub.io/packages/helm/cert-manager/cert-manager
+      artifacthub.io/screenshots: |
+        - title: Keiailab MongoDB Operator overview
+          url: https://raw.githubusercontent.com/KeiaiLab/mongodb-operator/main/docs/branding/cover.png
+      artifacthub.io/signKey: |
+        fingerprint: F1A6893583E632A757FF6767F3CC8C6AEC9CEB08
+        url: https://raw.githubusercontent.com/KeiaiLab/mongodb-operator/main/charts/keiailab-helm-signing-public.asc
+    apiVersion: v2
+    appVersion: 1.16.18
+    created: "2026-12-15T00:06:38.789646713Z"
+    dependencies:
+    - name: keiailab-commons
+      repository: oci://ghcr.io/keiailab/charts
+      version: 0.8.0
+    description: Lightweight MIT Kubernetes Operator for vanilla MongoDB 8.0–9.0 —
+      ReplicaSets, Sharded Clusters, self-managed $search/$vectorSearch (mongot),
+      TLS, and Prometheus monitoring.
+    digest: 95602098c1e3ffdf429984af90421414a0a0d19915206655c7f57669e8753237
+    home: https://github.com/keiailab/mongodb-operator
+    icon: https://raw.githubusercontent.com/KeiaiLab/mongodb-operator/main/docs/branding/symbol.png
+    keywords:
+    - mongodb
+    - database
+    - nosql
+    - operator
+    - kubernetes-operator
+    - mongodb-operator
+    - replicaset
+    - sharded-cluster
+    - sharding
+    - mongos
+    - mongot
+    - vector-search
+    - tls
+    - prometheus
+    - kubernetes
+    - helm
+    kubeVersion: '>=1.26.0-0'
+    maintainers:
+    - email: support@keiailab.com
+      name: Keiailab
+      url: https://keiailab.com
+    name: mongodb-operator
+    sources:
+    - https://github.com/keiailab/mongodb-operator
+    type: application
+    urls:
+    - https://github.com/KeiaiLab/mongodb-operator/releases/download/mongodb-operator-1.16.19/mongodb-operator-1.16.19.tgz
+    version: 1.16.19
+  - annotations:
+      artifacthub.io/category: database
+      artifacthub.io/changes: |
         - kind: added
           description: "MongoDBSharded member exporter sidecars (monitoring.members: Enabled) read spec.monitoring.exporter.resources, one entry at a time. An unset entry keeps the built-in value (requests 50m/64Mi, limits 200m/256Mi), a limit of 0 removes that limit, and a value that is set wins over a built-in one. With the block unset the pod spec is unchanged and nothing rolls."
       artifacthub.io/containsSecurityUpdates: "false"
@@ -10429,4 +10587,4 @@ entries:
     urls:
     - https://keiailab.github.io/mongodb-operator/mongodb-operator-0.0.6.tgz
     version: 0.0.6
-generated: "2026-11-20T23:00:47.704228362Z"
+generated: "2026-12-15T00:06:38.789791737Z"
