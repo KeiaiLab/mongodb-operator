@@ -4,6 +4,18 @@ All notable changes to mongodb-operator will be documented in this file.
 
 ## [Unreleased]
 
+## [1.16.19] - 2026-12-15
+
+### Changed
+
+- **Aligned Artifact Hub metadata and Helm chart documentation** — set `artifacthub.io/operatorCapabilities` to `Seamless Upgrades` (matching the OLM CSV), updated CRD metadata and examples to `v1beta1` (including `MongoDBSearch` and `MongoDBSearchIndex`), removed unimplemented feature claims (`LDAP`, `PITR`) from chart summary/keywords, and moved branding asset links out of the README header in favor of architecture, feature maturity, and honest comparison tables.
+- **Cleaned internal notes in `charts/mongodb-operator/values.yaml` and `docs/adopters.md`** — replaced internal cycle/incident references and mixed Korean strings with English documentation (no functional change to default chart values).
+
+### Fixed
+
+- **Helm chart README installation commands & defaults** — unified on `oci://ghcr.io/keiailab/charts/mongodb-operator` and `https://keiailab.github.io/charts`, updated `image.repository` to `ghcr.io/keiailab/mongodb-operator`, and corrected `metrics.serviceMonitor.enabled` default documentation (`true`).
+- **GitHub Release notes generation (`.github/workflows/release.yml`)** — switched `git-cliff` from `--tag ... --unreleased` to `--latest` so tagged releases include the commits belonging to that release instead of an empty header.
+
 ## [1.16.18] - 2026-11-20
 
 ### Added

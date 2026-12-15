@@ -1,41 +1,81 @@
 ---
-title: "We Built an Open-Source MongoDB Operator Because Neither Percona Nor the Community Operator Was Enough"
+title: "Running Vanilla MongoDB 9.0 Sharded Clusters and $vectorSearch (mongot) on Kubernetes: Lessons from Building an MIT Operator"
 published: false
-description: "An MIT Kubernetes operator for MongoDB that handles ReplicaSets, Sharded Clusters, Backup, TLS, LDAP, and monitoring — all declaratively. Here's why we built it and how it compares."
+description: "Why we built a lightweight MIT Kubernetes operator for official mongo 8.0–9.0 images, how we handle sharded scale-out and Community mongot sidecars on Ceph RBD, and how it honestly compares to Percona."
 tags: kubernetes, mongodb, opensource, devops
 cover_image: https://github.com/keiailab/mongodb-operator/raw/main/docs/branding/cover.png
 canonical_url: https://github.com/keiailab/mongodb-operator
 ---
 
-## The Problem
+## Why Another MongoDB Operator?
 
-You want to run MongoDB on Kubernetes. You have three options:
+When you want to run MongoDB on Kubernetes, two mature options dominate:
 
-1. **MongoDB Community Operator** — No backup automation. No sharding. SSPL-licensed images.
-2. **Percona Operator** — Feature-rich, but tied to Percona Server for MongoDB (not vanilla MongoDB). Some features require commercial support.
-3. **Bitnami Helm Chart** — Static manifests. No reconciliation loop. Scale out requires manual `helm upgrade`.
+1. **Percona Operator for MongoDB** (Apache 2.0) — battle-tested, great sharding, and production-mature backups/PITR via Percona Backup for MongoDB (PBM), built around Percona Server for MongoDB.
+2. **MongoDB Community Operator** — official, simple ReplicaSets, but sharded clusters and automated backups are gated behind MongoDB Enterprise / Ops Manager.
 
-None of them gave us what we needed: **a fully declarative, MIT operator for vanilla MongoDB 8.x with built-in backup, sharding, and monitoring**.
+We needed something narrower and more specific for our own clusters:
 
-So we built one.
+- **Official vanilla `mongo` 8.0–9.0 images** (with the understanding that the `mongo` database engine itself remains under MongoDB's SSPL license)
+- **Sharded clusters with declarative shard scale-out** (`MongoDBSharded`)
+- **Self-managed `$search` and `$vectorSearch`** using Community `mongot` sidecars (`MongoDBSearch` / `MongoDBSearchIndex`)
+- **Pure Go driver operations** (`mongo-go-driver/v2`) instead of `kubectl exec` + shell scripts
 
-## What Is mongodb-operator?
+So we built [**`keiailab/mongodb-operator`**](https://github.com/keiailab/mongodb-operator) (MIT-licensed).
 
-[**mongodb-operator**](https://github.com/keiailab/mongodb-operator) is a Kubernetes operator that manages MongoDB clusters through Custom Resource Definitions:
+> **Upfront honesty:** If your top priority today is battle-tested, automated S3/PITR backup out of the box, use the **Percona Operator for MongoDB** — our `MongoDBBackup` controller is still experimental and gated off by default. Where `mongodb-operator` shines is running vanilla `mongo` 8.0–9.0 ReplicaSets, Sharded Clusters, and `$search`/`$vectorSearch` (`mongot`) cleanly on Kubernetes.
 
-- **`MongoDB`** — ReplicaSet (3+ members, automatic failover, arbiter support)
-- **`MongoDBSharded`** — Config servers + Shards + Mongos routers
-- **`MongoDBBackup`** — Automated backups to S3 or PVC
+## What Actually Matters in Production (Lessons Learned)
+
+Building CRDs is easy. Keeping a multi-shard cluster healthy during rolling updates and storage pressure is where the real lessons live:
+
+### 1. The `mongot` `configJournal.json` fsync storm on Ceph RBD
+
+When we ran Community `mongot` sidecars backed by our `mongod` data PVCs (Ceph RBD), we measured `mongot` rewriting and `fsync`-ing `configJournal.json` more than once per second — even when nothing changed. On network block storage, every `fsync` became an ext4 journal commit: **13–16 replicated writes per second per member**, accounting for roughly half of total pool writes across a 5-shard × 3-member cluster.
+
+Because `mongot` index state is derived from `mongod` and automatically rebuilt via initial sync on restart (measured ~36s for 420k 72-dim vectors), we added an opt-in annotation:
+
+```yaml
+metadata:
+  annotations:
+    search.mongodb.keiailab.com/mongot-data-memory: "2Gi"
+```
+
+This swaps `/var/lib/mongot` to a bounded `emptyDir{medium: Memory}`, eliminating the RBD journal write amplification while keeping pod memory strictly bounded.
+
+### 2. Gating readiness without causing cascading PDB deadlocks
+
+During rolling restarts of a shard with `mongot`, restarting one peer causes remaining peers' `mongot` sidecars to re-establish replication, briefly dropping `queryable` index status. If readiness probes check `queryable` continuously on every tick, all 3 members of a shard can simultaneously flip `NotReady` and hit `PDB available = 0`.
+
+Our fix (`v1.16.16`): in `MemberState` readiness mode, the search check gates **initial container startup** (writing a marker in the container layer once indexes are queryable), after which steady-state readiness tracks `hello` member state (`PRIMARY` / `SECONDARY`). New/restarted pods wait for indexes again; healthy peers stay available.
+
+### 3. StatefulSet `volumeClaimTemplates` drift and member-level observability
+
+- When `spec.*.storage.size` or `storageClassName` changes, the operator orphans and recreates the StatefulSet (using UID/resourceVersion preconditions and refusing if replica preservation would lose state) so new members pick up the updated template without deleting existing PVCs.
+- `MongoDBSharded` supports per-member `mongodb_exporter` sidecars (`monitoring.members: Enabled`) with configurable `spec.monitoring.exporter.resources`, preventing scrape-time CPU throttling on busy shards.
+
+## Quick Start
+
+Install via Helm (OCI or repository):
+
+```bash
+helm install mongodb-operator oci://ghcr.io/keiailab/charts/mongodb-operator \
+  --namespace mongodb-operator-system \
+  --create-namespace
+```
+
+Deploy a 3-member MongoDB 9.0 ReplicaSet:
 
 ```yaml
 apiVersion: mongodb.keiailab.com/v1beta1
 kind: MongoDB
 metadata:
   name: my-mongodb
+  namespace: database
 spec:
   members: 3
   version:
-    version: "8.3.1"
+    version: "9.0.2"
   storage:
     storageClassName: standard
     size: 10Gi
@@ -47,143 +87,19 @@ spec:
     enabled: true
 ```
 
-Apply this YAML. The operator handles everything: StatefulSet creation, `rs.initiate()`, admin user bootstrap (via Lease-based distributed lock), TLS certificate management, and Prometheus metrics export.
-
-## How It Compares
-
-We ran a detailed [gap analysis](https://github.com/keiailab/mongodb-operator/blob/main/docs/gap-analysis.md) against Bitnami's mongodb-sharded chart (32 features). Results:
-
-| Category | Score |
-|---|---|
-| Features at parity or better | **29/32** |
-| Partial support | 3 |
-| Not supported | 0 |
-
-Here's where we're **ahead** of every alternative:
-
-### 1. Built-in Backup CRD
-
-MongoDB Community Operator: no backup. Percona: requires PBM. Bitnami: "use Velero."
-
-We have a first-class `MongoDBBackup` CRD:
+Add `$search` / `$vectorSearch` (Public Preview):
 
 ```yaml
 apiVersion: mongodb.keiailab.com/v1beta1
-kind: MongoDBBackup
+kind: MongoDBSearch
 metadata:
-  name: daily-backup
+  name: my-search
+  namespace: database
 spec:
-  clusterRef:
-    name: my-mongodb
+  source:
     kind: MongoDB
-  type: full
-  compression: true
-  storage:
-    type: s3
-    s3:
-      bucket: mongodb-backups
-      endpoint: https://s3.amazonaws.com
-      credentialsRef:
-        name: s3-credentials
-```
-
-PITR (Point-in-Time Recovery) is supported via oplog tailer sidecar + `--oplogReplay` restore.
-
-### 2. LDAP Authentication
-
-Neither Percona nor Bitnami expose LDAP configuration for open-source MongoDB. We do:
-
-```yaml
-spec:
-  auth:
-    mechanism: PLAIN
-    ldap:
-      servers: "ldap.example.com:636"
-      tls: true
-      bindCredentialsSecretRef:
-        name: ldap-bind
-```
-
-### 3. Automatic Shard Registration
-
-Change `spec.shards.count` from 3 to 5. The operator:
-1. Creates new StatefulSets
-2. Waits for pods to be ready
-3. Calls `rs.initiate()` on each new shard
-4. Calls `sh.addShard()` to register with mongos
-
-No manual intervention. No `helm upgrade`. Just change one number.
-
-### 4. Full Observability Stack
-
-- Prometheus exporter sidecar (Percona's mongodb_exporter)
-- `ServiceMonitor` for Prometheus Operator
-- `PrometheusRule` with production alert rules
-- **4 Grafana dashboards** (cluster overview, replicaset, sharded, operational)
-
-Bitnami only has a `PodMonitor`. Percona pushes you toward PMM (their commercial monitoring platform).
-
-### 5. Security Hardened
-
-- NetworkPolicy automation (deny-by-default + configurable peers)
-- PodDisruptionBudget per component
-- PodSecurity restricted profile
-- Volume permissions init container for non-root clusters
-- Priority classes, topology spread, diagnostic mode
-
-## Production Evidence
-
-This isn't a weekend project. We run a **21-pod production sharded cluster** on our infrastructure:
-
-```
-MongoDBSharded: keiailab-mongo
-├── Config Servers: 3 (StatefulSet, ceph-rbd)
-├── Shards: 5 × 3 members = 15 (StatefulSet, ceph-rbd, 1TB each)
-├── Mongos: 3 (Deployment, TLS + SCRAM-SHA-256)
-└── Status: Running (18+ days uptime, zero data loss)
-```
-
-MongoDB version: 8.3.2. TLS enabled. PDB active. Priority class: `system-cluster-critical`.
-
-## Architecture
-
-The operator uses **mongo-go-driver v2** for all MongoDB operations — no `kubectl exec`, no shell scripts piped into pods. This eliminates an entire class of injection vulnerabilities.
-
-```
-┌─────────────────────────────────────────┐
-│         MongoDB Operator                │
-├─────────────────────────────────────────┤
-│  MongoDB Controller                     │
-│  MongoDBSharded Controller              │
-│  MongoDBBackup Controller               │
-├─────────────────────────────────────────┤
-│  Resource Builder (STS, Deploy, Svc)    │
-│  MongoDB Package (driver-based ops)     │
-└────────────────┬────────────────────────┘
-                 │ reconcile loop
-                 ▼
-┌─────────────────────────────────────────┐
-│  StatefulSets + Deployments + Services  │
-│  Secrets + ConfigMaps + Jobs            │
-└─────────────────────────────────────────┘
-```
-
-## Quick Start
-
-### Option 1: Helm (simplest)
-
-```bash
-helm repo add mongodb-operator https://keiailab.github.io/mongodb-operator
-helm install mongodb-operator mongodb-operator/mongodb-operator \
-  --namespace mongodb-operator-system \
-  --create-namespace
-```
-
-### Option 2: OLM v1 (recommended for GitOps)
-
-```bash
-kubectl apply -f https://raw.githubusercontent.com/keiailab/mongodb-operator/v1.9.0/deploy/olm-v1/clustercatalog.yaml
-kubectl apply -f https://raw.githubusercontent.com/keiailab/mongodb-operator/v1.9.0/deploy/olm-v1/clusterextension.yaml
+    mongodbResourceRef:
+      name: my-mongodb
 ```
 
 ## Tech Stack
@@ -191,30 +107,17 @@ kubectl apply -f https://raw.githubusercontent.com/keiailab/mongodb-operator/v1.
 | Component | Version |
 |---|---|
 | Go | 1.26 |
-| controller-runtime | v0.24.1 |
-| client-go | v0.36.1 |
-| mongo-go-driver | v2.6.0 |
+| `controller-runtime` | v0.24.1 |
+| `k8s.io/client-go` | v0.36.2 |
+| `mongo-go-driver/v2` | v2.8.0 |
 | Kubernetes | 1.26+ |
-| MongoDB | 8.x (vanilla) |
+| MongoDB | 8.0 / 8.2 / 8.3 / 9.0 (vanilla) |
 
-CRD API: `v1beta1` (graduated from v1alpha1).
-
-## What's Next
-
-- [ ] Automated version upgrades (rolling, canary)
-- [ ] Cross-cluster replication (MongoDBFederation CRD)
-- [ ] OperatorHub.io listing
-- [ ] SLSA provenance + Sigstore image signing
-
-## Get Involved
+## Links
 
 - **GitHub**: [keiailab/mongodb-operator](https://github.com/keiailab/mongodb-operator)
+- **Artifact Hub**: [keiailab/mongodb-operator](https://artifacthub.io/packages/helm/keiailab/mongodb-operator)
+- **Search Guide**: [docs/advanced/search.md](https://github.com/keiailab/mongodb-operator/blob/main/docs/advanced/search.md)
 - **Discussions**: [GitHub Discussions](https://github.com/keiailab/mongodb-operator/discussions)
-- **Docs**: [Documentation](https://github.com/keiailab/mongodb-operator/tree/main/docs)
-- **Artifact Hub**: [mongodb-operator](https://artifacthub.io/packages/search?repo=mongodb-operator)
 
-Contributions welcome. Star the repo if you find it useful.
-
----
-
-*mongodb-operator is MIT licensed. It manages vanilla MongoDB — no vendor lock-in, no SSPL constraints, no commercial upsell.*
+If you're running vanilla MongoDB 8/9 or experimenting with self-managed `mongot` on Kubernetes, feedback, issues, and real-world edge cases are very welcome.

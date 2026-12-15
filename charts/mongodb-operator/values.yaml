@@ -5,16 +5,15 @@
 # -- Number of operator replicas
 replicaCount: 1
 
-# -- Deployment revisionHistoryLimit (cycle 26 rule_85; k8s default 10 → 3)
+# -- Deployment revisionHistoryLimit (Kubernetes default is 10)
 revisionHistoryLimit: 3
 
-# -- Deployment minReadySeconds for graceful rolling updates (cycle 26 rule_73)
+# -- Deployment minReadySeconds for graceful rolling updates
 minReadySeconds: 10
 
 # -- Mount the ServiceAccount token into the operator pod.
 # The operator needs in-cluster config (controller-runtime), so this stays
-# true by default (incident-kb §10 / INC-0002 operator SA-token exception).
-# Set to false only if you wire credentials by another mechanism.
+# true by default. Set to false only if you wire credentials by another mechanism.
 automountServiceAccountToken: true
 
 # Operator image configuration
@@ -205,13 +204,13 @@ metrics:
     # Set to false and provide tlsConfig.ca for production.
     insecureSkipVerify: true
 
-# Monitoring configuration (PR #162 PrometheusRule, bitnami mongodb-sharded parity)
-# 별도 top-level 블록 — metrics.serviceMonitor 와 의도적으로 분리:
-#   metrics.*           = ServiceMonitor (Prometheus scrape target)
-#   monitoring.*        = PrometheusRule (alert rules)
+# Monitoring configuration (PrometheusRule alerts)
+# Intentionally separated from metrics.serviceMonitor:
+#   metrics.*    = ServiceMonitor (Prometheus scrape target)
+#   monitoring.* = PrometheusRule (alert rules)
 monitoring:
-  # -- Enable monitoring CRD rendering (master switch for PrometheusRule)
-  # default false = opt-in. prometheus-operator CRD 미설치 환경에서 helm install 거절 차단.
+  # -- Enable monitoring CRD rendering (master switch for PrometheusRule).
+  # Opt-in by default so installs succeed without prometheus-operator CRDs.
   enabled: false
   # PrometheusRule for 8-alert pack (operator health + replica set state + member churn)
   prometheusRule:
@@ -249,9 +248,9 @@ mongodb:
   exporterImage: percona/mongodb_exporter:0.53.0
 
 # External Secrets Operator integration.
-# 기본값은 false: 기존처럼 CRD 의 SecretRef 이름만 사용한다.
-# enabled=true 시 chart 가 ExternalSecret 을 생성해 Infisical/ESO 에서
-# Kubernetes Secret 을 materialize 한다.
+# Disabled by default: clusters use existing Secret references from CR specs.
+# When enabled=true, the chart renders ExternalSecret resources to sync secrets
+# from an External Secrets Operator ClusterSecretStore.
 externalSecrets:
   enabled: false
   secretStoreKind: ClusterSecretStore
@@ -310,34 +309,30 @@ probes:
     periodSeconds: 10
 
 # ----------------------------------------------------------------------------
-# Carve-out feature gates (v1.3.2-beta.1)
-# 베타 출시 범위: ReplicaSet 한정. 다음 기능은 검증 미완료로 기본 비활성화.
-# enable=true로 켤 경우 운영자가 잔여 위험을 인지한 것으로 간주됨 (CHANGELOG 참조).
+# Feature gates
+# Experimental and scaffolding controllers are disabled by default.
 # ----------------------------------------------------------------------------
 features:
-  # Sharded 모드 — v1.4.1에서 P1 2건 fix (HPA ordering + status truth source).
-  # ADR-0010 참조. 베타 carve-out 종료. 운영 권장 path는 ReplicaSet이지만
-  # Sharded는 모든 게이트(테스트·24h soak)를 통과해 default-on.
+  # Sharded cluster controller — enabled by default.
   sharded:
     enabled: true
-  # Backup 컨트롤러 — 자동 테스트 0건. connectionString 평문 노출(P0). 베타 미지원.
+  # Backup controller — experimental, disabled by default (no automated test coverage yet).
   backup:
     enabled: false
-  # Insights — 쿼리 프로파일링 advisory (DryRun 기본, read-only 분석). cycle 7 F51-F55 + cycle 9 P1.
+  # Insights controller — query profiling advisory (DryRun by default, experimental).
   insights:
     enabled: false
-  # Federation (다중 리전) — skeleton (cross-cluster bind 후속). CR 없으면 no-op. cycle 5 F33-F37.
+  # Federation (multi-region) — roadmap scaffolding, no-op without CRs.
   federation:
     enabled: false
-  # ClusterGroup (멀티 클러스터) — skeleton (cross-cluster propagation 후속). CR 없으면 no-op. cycle 8 F56-F60.
+  # ClusterGroup (multi-cluster) — roadmap scaffolding, no-op without CRs.
   clustergroup:
     enabled: false
-  # Auto-scaling (HPA) — RS/cfg drift 방지 mutex 부재(P1). 베타 미지원.
+  # Auto-scaling (HPA for mongos) — experimental, disabled by default.
   autoscaling:
     enabled: false
-  # MongoDBSearch (mongot) — self-managed Search/Vector Search. sidecar+PVC fix 검증 완료
-  # (kind e2e: 인덱스 READY + $vectorSearch). default-on. mongot 엔진은 MongoDB upstream
-  # public preview. MongoDBSearch CR opt-in이라 CR 없으면 기존 mongod 무영향(무롤링).
+  # MongoDBSearch (mongot) — self-managed $search / $vectorSearch sidecar controller.
+  # Enabled by default; has no effect on existing clusters unless a MongoDBSearch CR is created.
   search:
     enabled: true
 
@@ -364,9 +359,8 @@ podDisruptionBudget:
   # -- Maximum unavailable pods
   maxUnavailable: ""
 
-# F10 (cycle 2): Grafana dashboards — operator + cluster + replicaset +
-# sharded + operational + backup 5종. ConfigMap 으로 노출, Grafana
-# Operator sidecar 가 label watch 로 자동 import.
+# Grafana dashboards — 5 dashboards (operator, cluster, replicaset, sharded,
+# operational) exposed as a ConfigMap for Grafana sidecar auto-discovery.
 grafana:
   dashboards:
     # -- Provision 5 mongodb-operator dashboards as a ConfigMap
@@ -377,14 +371,8 @@ grafana:
     # -- Override namespace (default: Release namespace)
     namespace: ""
 
-# Vault Transit KMS encryption-at-rest integration.
-# cycle 17 internal/auth/vault-transit/ SDK 가 Vault 와 통신하며, 본 values 의
-# 활성 시 operator 가 MongoDB CR spec.encryption.vaultTransit reference 로
-# Vault address + Token Secret 을 자동 inject 한다. AppRole / Token / Kubernetes
-# auth 모든 mode 지원 (SDK 활성화).
-#
-# Bitnami parity: bitnami/mongodb chart 는 native Vault Transit 미지원 — 본
-# operator 가 동등 또는 초과 (cycle 17 cross-cluster federation 동반).
+# HashiCorp Vault Transit KMS integration (experimental / roadmap).
+# When enabled, injects Vault endpoint and token secret configuration.
 vaultTransit:
   enabled: false
   # Vault address (e.g. https://vault.platform-security.svc.cluster.local:8200)
@@ -394,7 +382,7 @@ vaultTransit:
   # Auth mode: token | approle | kubernetes
   auth:
     mode: kubernetes
-    # kubernetes auth role (Vault 의 role)
+    # Kubernetes auth role configured in Vault
     role: mongodb-operator
     # Token Secret reference (mode=token)
     tokenSecretRef:

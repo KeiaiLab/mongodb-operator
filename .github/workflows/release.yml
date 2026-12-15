@@ -155,7 +155,7 @@ jobs:
       - uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4
         with:
           config: cliff.toml
-          args: --strip all --tag ${{ needs.preflight.outputs.tag }} --unreleased
+          args: --strip all --latest
         env:
           OUTPUT: CHANGES.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
